@@ -1,0 +1,17 @@
+Cell structure
+
+The cell membrane controls what enters and leaves the cell.
+Mitochondrion: the organelle that releases energy from glucose during respiration.
+Nucleus: the organelle that contains the genetic material.
+Ribosome: the organelle where proteins are assembled.
+Chloroplast: the organelle that absorbs light for photosynthesis in plants.
+
+- Animal cells do not have a cell wall.
+- Plant cells usually have a permanent vacuole.
+
+1. Which gas do plants take in for photosynthesis?
+A. Oxygen
+B. Carbon dioxide
+C. Nitrogen
+D. Helium
+Answer: B

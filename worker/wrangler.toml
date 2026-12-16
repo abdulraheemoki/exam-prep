@@ -1,0 +1,18 @@
+name = "quire-helper"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Free-tier model. If a test call says the model is unknown, change this to the
+# free model name shown in Google AI Studio, then deploy again.
+[vars]
+MODEL = "gemini-3.5-flash-lite"
+DAILY_CAP = "40"
+IP_HOURLY_CAP = "5"
+IP_DAILY_CAP = "12"
+
+# Optional, but needed for the daily cap to survive between requests.
+# Create it with: npx wrangler kv namespace create LIMITS
+# Paste the id below and remove the # from the next three lines.
+# [[kv_namespaces]]
+# binding = "LIMITS"
+# id = "PASTE_THE_NAMESPACE_ID_HERE"
