@@ -1,5 +1,10 @@
 import { esc, announce, shuffle, pick, formatTime, words, groupBy } from "./util.js";
-import { attemptsFor, missedFor, weakTopics, recordAttempt, clearBank } from "./store.js";
+import { attemptsFor, missedFor, weakTopics, recordAttempt, clearBank, arrangeUnseen, markSeen, seenFor } from "./store.js";
+import { familyFor, freshQuestions } from "./generators.js";
+import { expandPool } from "./variants.js";
+import { theoryQuestions, castTheory } from "./theory.js";
+import { examStyle, supplySummary } from "./formats.js";
+import { markPart, partScore } from "./marking.js";
 import { feedbackOnWriting, helperEnabled } from "./ai.js";
 import { standaloneHtml, packFilename } from "./export.js";
 import { download } from "./util.js";
@@ -23,7 +28,7 @@ export function studyHtml() {
   return `${crumb()}
     <p class="kicker">${esc(pack.exam || "Study")}</p>
     <h1>${esc(pack.title)}</h1>
-    <p class="lede">${esc(pack.about || "")}</p>
+    <p class="lede">${esc(pack.about || "")} ${esc(pack.supply?.label || "")}.</p>
     ${notices()}
     <div class="tabs" role="tablist">
       ${tab("guide", "Guide")}${tab("cards", "Cards")}${tab("practice", "Practice")}${tab("mock", "Mock")}${tab("progress", "Progress")}
@@ -91,7 +96,8 @@ function practiceSetup() {
   const topics = ["All", ...topicNames()];
   return `<section class="panel">
       <h2>Practice</h2>
-      <p>You get the explanation as soon as you check an answer. Nothing is timed.</p>
+      <p>You get the explanation as soon as you check an answer. Nothing is timed. Questions you have already seen on this device are kept back until the others have been used.</p>
+      <p class="small muted">${esc(pack.supply?.label || "")}. A fresh sitting shuffles the order and the options.</p>
       <label class="small">Topic
         <select id="practice-topic">${topics.map((topic) => `<option ${topic === (session.topic || "All") ? "selected" : ""}>${esc(topic)}</option>`).join("")}</select>
       </label>
@@ -123,23 +129,23 @@ function promptList() {
 }
 
 function mockSetup() {
-  const mock = pack.mock || {};
-  const mcq = scorable(pack.questions);
-  const ready = mcq.length >= 1 && (mock.count || mcq.length) >= 1;
-  const sections = mock.sections || [];
-  const sectionCopy = sections.length
-    ? `<ul class="points">${sections
-        .map((section) => `<li>${esc(section.name)}: ${section.count || "all"} questions, ${section.minutes} minutes${section.prompts ? " (not scored)" : ""}</li>`)
+  const style = pack.style || examStyle(pack);
+  const papers = style.papers || [];
+  const prompts = pack.prompts || [];
+  const ready = papers.length > 0 || prompts.length > 0 || scorable(pack.questions).length > 0;
+  const sectionCopy = papers.length
+    ? `<ul class="points">${papers
+        .map((paper) => `<li>${esc(paper.name)}: ${paper.count} ${paper.kind === "written" ? "written questions" : "questions"}, ${paper.minutes} minutes${paper.passCount != null ? `, pass mark ${paper.passCount}${paper.passOutOf ? ` out of ${paper.passOutOf}` : ""}` : ""}</li>`)
         .join("")}</ul>`
     : "";
+  const minutes = papers.reduce((sum, paper) => sum + (Number(paper.minutes) || 0), 0);
   return `<section class="panel">
       <h2>Timed mock</h2>
-      <p>${esc(mock.note || pack.formatNote || "A timed practice paper.")}</p>
+      <p>${esc(style.formatNote || pack.formatNote || "A timed practice paper.")}</p>
       ${sectionCopy}
-      <p><strong>${mock.count || Math.min(mcq.length, 20)}</strong> scored questions
-        ${mock.minutes ? `· <strong>${mock.minutes}</strong> minutes` : ""}
-        ${passLabel(mock)}</p>
-      ${ready ? `<button class="btn primary" type="button" data-act="start-mock">Start the mock</button>` : `<p>There are not enough scored questions for a paper.</p>`}
+      ${minutes ? `<p><strong>${minutes}</strong> minutes for the whole mock. Each attempt uses questions you have not seen yet, then the ones you saw longest ago. Options are shuffled.</p>` : ""}
+      ${style.mode === "prompt" ? `<p>Use the timer, speak your answer, then open the checklist. Nothing is sent off this computer.</p>` : ""}
+      ${ready ? `<button class="btn primary" type="button" data-act="start-mock">Start the mock</button>` : `<p>There are not enough questions for a paper.</p>`}
     </section>`;
 }
 
@@ -153,6 +159,7 @@ function passLabel(mock) {
 function questionPanel() {
   const item = session.queue[session.index];
   if (!item) return resultPanel();
+  if (item.type === "written") return writtenPanel(item);
   if (item.kind === "prompt") return promptPanel(item);
   const total = session.queue.length;
   const chosen = session.answers[item.id];
@@ -172,7 +179,7 @@ function questionPanel() {
     : "";
   return `<div class="toolbar">
       ${session.deadline ? `<span class="timer" id="timer">${formatTime(session.deadline - Date.now())}</span>` : ""}
-      <span class="small">${session.sectionName ? `${esc(session.sectionName)} · ` : ""}Question ${session.index + 1} of ${total}</span>
+      <span class="small">${item.sectionName ? `${esc(item.sectionName)} · ` : ""}Question ${session.index + 1} of ${total}</span>
       <button class="mini" type="button" data-act="flag">${session.flags[item.id] ? "Flagged" : "Flag"}</button>
     </div>
     <div class="qnav">${session.queue
@@ -194,6 +201,95 @@ function questionPanel() {
         <button class="btn" type="button" data-act="next">${session.index === total - 1 ? "Finish" : "Next"}</button>
       </div>
     </article>`;
+}
+
+function writtenPanel(item) {
+  const total = session.queue.length;
+  const revealed = Boolean(session.revealed[item.id]);
+  const parts = item.parts || [];
+  const blocks = parts
+    .map((part, partIndex) => {
+      const value = draftText(item, partIndex);
+      const mark = markPart(value, part);
+      const guide = revealed ? markingGuide(item, part, partIndex, mark, session.index) : "";
+      return `<section class="part">
+        <h3>${esc(part.label || `Part ${partIndex + 1}`)} <span class="small muted">${part.marks || mark.max} marks</span></h3>
+        <p>${esc(part.prompt || "")}</p>
+        <label class="small">Your answer
+          <textarea data-part="${partIndex}" data-q="${session.index}">${esc(value)}</textarea>
+        </label>
+        ${guide}
+      </section>`;
+    })
+    .join("");
+  return `<div class="toolbar">
+      ${session.deadline ? `<span class="timer" id="timer">${formatTime(session.deadline - Date.now())}</span>` : ""}
+      <span class="small">${item.sectionName ? `${esc(item.sectionName)} · ` : ""}Question ${session.index + 1} of ${total}</span>
+      <button class="mini" type="button" data-act="flag">${session.flags[item.id] ? "Flagged" : "Flag"}</button>
+    </div>
+    <div class="qnav">${navDots()}</div>
+    <article class="q-card">
+      <p class="small muted">${esc(item.topic || "Written")}</p>
+      <h2 class="stem">${esc(item.q || "")}</h2>
+      ${blocks}
+      <div class="q-actions">
+        <button class="btn" type="button" data-act="prev">Previous</button>
+        ${session.mode === "drill" && !revealed ? `<button class="btn primary" type="button" data-act="check">Mark this answer</button>` : ""}
+        <button class="btn" type="button" data-act="next">${session.index === total - 1 ? "Finish" : "Next"}</button>
+      </div>
+    </article>`;
+}
+
+function navDots() {
+  return session.queue
+    .map((q, index) => {
+      const cls = ["dot", index === session.index ? "on" : "", session.answers[q.id] != null || hasDraft(q) || session.writingDone?.[q.id] ? "done" : "", session.flags[q.id] ? "flagged" : ""].filter(Boolean).join(" ");
+      return `<button class="${cls}" type="button" data-act="jump" data-index="${index}">${index + 1}</button>`;
+    })
+    .join("");
+}
+
+function hasDraft(item) {
+  const draft = session.drafts?.[item.id];
+  if (!draft) return false;
+  if (typeof draft === "string") return draft.trim().length > 0;
+  return Object.values(draft).some((value) => String(value || "").trim());
+}
+
+function draftText(item, partIndex) {
+  const draft = session.drafts?.[item.id];
+  if (!draft) return "";
+  if (typeof draft === "string") return partIndex === 0 ? draft : "";
+  return draft[partIndex] || draft[String(partIndex)] || "";
+}
+
+function markingGuide(item, part, partIndex, mark, qIndex) {
+  const ticks = session.ticks?.[item.id]?.[partIndex] || {};
+  const rows = mark.points
+    .map((point) => {
+      const ticked = Object.prototype.hasOwnProperty.call(ticks, point.index) ? ticks[point.index] : point.auto;
+      return `<li><label><input type="checkbox" data-tick="1" data-q="${qIndex}" data-part="${partIndex}" data-point="${point.index}" ${ticked ? "checked" : ""}> ${esc(point.text)} <span class="small muted">(${point.marks})</span>${point.auto ? " · looks covered" : ""}</label></li>`;
+    })
+    .join("");
+  const earned = partScore(mark, ticks);
+  return `<div class="why">
+      <p><strong>Suggested ${earned} / ${mark.max}.</strong> Highlighted points are a keyword match. Tick the points you actually made.</p>
+      <ul class="check">${rows}</ul>
+      <h3>Model answer</h3>
+      <div class="passage">${esc(part.model || "")}</div>
+    </div>`;
+}
+
+function writtenMark(item) {
+  let earned = 0;
+  let max = 0;
+  (item.parts || []).forEach((part, partIndex) => {
+    const mark = markPart(draftText(item, partIndex), part);
+    const ticks = session.ticks?.[item.id]?.[partIndex] || {};
+    earned += partScore(mark, ticks);
+    max += mark.max;
+  });
+  return { earned, max };
 }
 
 function clozeBox(item, revealed) {
@@ -243,8 +339,23 @@ function reviewBlock(item) {
     </div>`;
 }
 
+function writtenReviews() {
+  return session.queue
+    .map((item, index) => {
+      if (item.type !== "written") return "";
+      const parts = (item.parts || [])
+        .map((part, partIndex) => {
+          const mark = markPart(draftText(item, partIndex), part);
+          return `<h3>${esc(part.label || "Answer")} · ${part.marks || mark.max} marks</h3>${markingGuide(item, part, partIndex, mark, index)}`;
+        })
+        .join("");
+      return `<article class="panel"><p class="small muted">${esc(item.sectionName || "Written")}</p><h2 class="stem">${esc(item.q || "")}</h2>${parts}</article>`;
+    })
+    .join("");
+}
+
 function resultPanel() {
-  const scored = session.queue.filter((item) => item.kind !== "prompt" && item.scored !== false && item.type !== "cloze");
+  const scored = session.queue.filter((item) => item.kind !== "prompt" && item.type !== "written" && item.scored !== false && item.type !== "cloze" && item.choices);
   const clozes = session.queue.filter((item) => item.type === "cloze");
   let correct = 0;
   const byTopic = {};
@@ -264,17 +375,35 @@ function resultPanel() {
   for (const item of clozes) {
     if (sameWord(session.answers[item.id], item.answerText)) clozeCorrect += 1;
   }
-  const total = scored.length;
-  const mock = pack.mock || {};
-  const passed = didPass(correct, total, mock, session.mode);
-  if (!session.saved && total) {
-    session.saved = true;
+  let writtenEarned = 0;
+  let writtenMax = 0;
+  for (const item of session.queue) {
+    if (item.type !== "written") continue;
+    const mark = writtenMark(item);
+    writtenEarned += mark.earned;
+    writtenMax += mark.max;
+    const topic = item.topic || "Written";
+    byTopic[topic] = byTopic[topic] || { correct: 0, total: 0 };
+    byTopic[topic].correct += mark.earned;
+    byTopic[topic].total += mark.max;
+  }
+  const total = scored.length + writtenMax;
+  const score = correct + writtenEarned;
+  const passPaper = (session.papers || []).find((paper) => paper.passCount != null);
+  const passed = writtenMax
+    ? total > 0 && score / total >= 0.5
+    : passPaper && scored.length === (passPaper.passOutOf || passPaper.count)
+      ? score >= passPaper.passCount
+      : didPass(score, total, pack.mock || {}, session.mode);
+  if (total) {
+    if (!session.stamp) session.stamp = new Date().toISOString();
     recordAttempt({
-      at: new Date().toISOString(),
+      stamp: session.stamp,
+      at: session.stamp,
       bankId: pack.id,
       title: `${pack.exam || ""} ${pack.title}`.trim(),
       mode: session.mode === "paper" ? "mock" : "practice",
-      score: correct,
+      score,
       total,
       passed,
       byTopic,
@@ -283,21 +412,30 @@ function resultPanel() {
   }
   const rows = Object.entries(byTopic)
     .map(([topic, stat]) => {
-      const pct = Math.round((stat.correct / stat.total) * 100);
+      const pct = Math.round((stat.correct / Math.max(stat.total, 1)) * 100);
       return `<div class="small">${esc(topic)}</div><div class="bar" aria-hidden="true"><span style="width:${pct}%"></span></div><div class="small">${stat.correct}/${stat.total}</div>`;
     })
     .join("");
+  const blurb = !total
+    ? "Nothing scored on this run."
+    : writtenMax
+      ? "Suggested score from the points your answer appears to cover. Tick a point if you made it, including where the keyword match missed it. Untick one that was only a lucky word."
+      : passed
+        ? "That meets the practice pass mark."
+        : "Below the practice pass mark. The topics underneath are the ones to read again.";
   return `<section class="panel">
       <p class="kicker">${session.mode === "paper" ? "Mock result" : "Practice result"}</p>
-      <p class="score">${correct}<span class="small"> / ${total || 0}</span></p>
-      <p>${total ? (passed ? "That meets the practice pass mark." : "Below the practice pass mark. The topics underneath are the ones to read again.") : "Nothing scored on this run."}</p>
+      <p class="score">${score}<span class="small"> / ${total || 0}${writtenMax ? " marks" : ""}</span></p>
+      <p>${blurb}</p>
+      ${writtenMax && !writtenEarned ? `<p class="small">No key points matched yet. Read the model, then tick what you did cover.</p>` : ""}
       ${clozes.length ? `<p>${clozeCorrect} of ${clozes.length} typed blanks matched.</p>` : ""}
       <div style="display:grid;grid-template-columns:minmax(8rem,1fr) 1fr auto;gap:.4rem .6rem;align-items:center">${rows}</div>
       <div class="result-actions" style="margin-top:1rem">
-        <button class="btn primary" type="button" data-act="review-missed">Review the ones you missed</button>
+        ${scored.length ? `<button class="btn primary" type="button" data-act="review-missed">Review the ones you missed</button>` : ""}
         <button class="btn" type="button" data-act="mode" data-mode="guide">Back to the guide</button>
       </div>
     </section>
+    ${writtenReviews()}
     ${reviewMissed()}`;
 }
 
@@ -334,7 +472,7 @@ function progressPanel() {
       ${missed.length ? `<p class="small" style="margin-top:.8rem">${missed.length} missed questions are stored for this paper.</p>` : ""}
       <div class="toolbar" style="margin-top:1rem">
         <button class="btn" type="button" data-act="export">Save as one HTML file</button>
-        <button class="btn ghost" type="button" data-act="clear-progress">Clear scores for this paper</button>
+        <button class="btn ghost" type="button" data-act="clear-progress">Reset my progress</button>
       </div>
     </section>`;
 }
@@ -374,32 +512,105 @@ function sameWord(input, expected) {
 function startPractice(rawCount) {
   const select = document.getElementById("practice-topic");
   const topic = select ? select.value : "All";
-  let pool = (pack.questions || []).filter((item) => topic === "All" || item.topic === topic);
-  if (!pool.length) pool = pack.questions || [];
-  const count = rawCount === "all" ? pool.length : Number(rawCount);
-  const queue = shuffle(pool).slice(0, count).map(presentQuestion);
+  let pool = (pack.questions || []).filter((item) => item.choices && (topic === "All" || item.topic === topic));
+  if (!pool.length) pool = (pack.questions || []).filter((item) => item.choices);
+  const expanded = arrangeUnseen(pack.id, shuffle(expandPool(pool)));
+  const count = rawCount === "all" ? Math.min(40, expanded.length || 10) : Number(rawCount);
+  const family = familyFor(pack);
+  let queue;
+  if (family) {
+    const fresh = freshQuestions(family, Math.max(1, Math.ceil(count / 2)), Object.keys(seenIds()));
+    const worded = expanded.filter((item) => !fresh.some((other) => other.q === item.q)).slice(0, Math.max(0, count - fresh.length));
+    queue = shuffle([...worded, ...fresh]).slice(0, count).map(presentQuestion);
+  } else {
+    queue = expanded.slice(0, count).map(presentQuestion);
+  }
+  if (!queue.length && (pack.prompts || []).length) {
+    beginQueue(pack.prompts.slice(0, 1).map((item) => ({ ...item, kind: "prompt" })), "drill", null);
+    return;
+  }
+  markSeen(pack.id, queue.map((item) => item.variantOf || item.id));
   beginQueue(queue, "drill", null);
 }
 
+function seenIds() {
+  return seenFor(pack?.id);
+}
+
 function startMock() {
-  const mock = pack.mock || {};
-  if (mock.sections?.length) {
-    const queue = [];
-    for (const section of mock.sections) {
-      const slice = questionsForSection(section);
-      slice.forEach((item) => {
-        item.sectionName = section.name;
-      });
-      queue.push(...slice);
-    }
-    const minutes = mock.sections.reduce((sum, section) => sum + (Number(section.minutes) || 0), 0) || mock.minutes || 20;
-    beginQueue(queue, "paper", minutes);
-    session.sectionPlan = mock.sections;
+  const style = pack.style || examStyle(pack);
+  if (style.mode === "prompt") {
+    const prompts = (pack.prompts || []).map((item) => ({ ...item, kind: "prompt" }));
+    beginQueue(prompts.length ? prompts : [], "paper", prompts[0]?.minutes || 15);
     return;
   }
-  const pool = scorable(pack.questions);
-  const count = Math.min(mock.count || pool.length, pool.length);
-  beginQueue(pick(pool, count).map(presentQuestion), "paper", mock.minutes || Math.max(10, count));
+  const papers = style.papers || [];
+  const queue = [];
+  for (const paper of papers) {
+    const slice = paper.kind === "written" ? writtenFor(paper) : mcqFor(paper);
+    slice.forEach((item) => {
+      item.sectionName = paper.name;
+    });
+    queue.push(...slice);
+  }
+  const minutes = papers.reduce((sum, paper) => sum + (Number(paper.minutes) || 0), 0) || pack.mock?.minutes || 20;
+  markSeen(pack.id, queue.map((item) => item.variantOf || item.id));
+  beginQueue(queue, "paper", minutes);
+  session.papers = papers;
+}
+
+function mcqFor(paper) {
+  const pool = arrangeUnseen(pack.id, shuffle(expandPool(scorable(pack.questions))));
+  const family = familyFor(pack);
+  const count = paper.count || pool.length || 10;
+  if (!family) return pool.slice(0, Math.min(count, pool.length || count)).map(presentQuestion);
+  const freshCount = Math.min(count, Math.max(4, Math.ceil(count * 0.5)));
+  const fresh = freshQuestions(family, freshCount, Object.keys(seenIds()));
+  const worded = pool.slice(0, Math.max(0, count - fresh.length));
+  return shuffle([...worded, ...fresh]).slice(0, count).map(presentQuestion);
+}
+
+function writtenFor(paper) {
+  const prompts = (pack.prompts || []).filter((item) => item.skill !== "speaking");
+  if (prompts.length && /write|gre-aw|essay/.test(String(pack.id || "").toLowerCase())) {
+    return arrangeUnseen(pack.id, prompts).slice(0, paper.count || prompts.length).map(promptAsWritten);
+  }
+  const base = arrangeUnseen(pack.id, theoryQuestions(pack));
+  const count = paper.count || Math.min(4, base.length);
+  const salt = (Date.now() % 997) + 1;
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    const item = base[i % Math.max(base.length, 1)];
+    if (!item) break;
+    out.push(castTheory(item, salt + i * 3));
+  }
+  return out;
+}
+
+function promptAsWritten(item) {
+  const points = (item.checklist || []).map((line) => ({
+    text: line,
+    marks: 1,
+    keys: (String(line).toLowerCase().match(/[a-z]{4,}/g) || []).slice(0, 4),
+  }));
+  return {
+    type: "written",
+    kind: "written",
+    id: item.id,
+    variantOf: item.id,
+    topic: item.topic || "Writing",
+    q: item.prompt,
+    scored: true,
+    parts: [
+      {
+        label: "",
+        prompt: `Write your answer here.${item.minWords ? ` Aim for at least ${item.minWords} words.` : ""}`,
+        marks: points.length || 5,
+        model: item.model || "",
+        points: points.length ? points : [{ text: "Addresses the task", marks: 5, keys: ["because", "however"] }],
+      },
+    ],
+  };
 }
 
 function questionsForSection(section) {
@@ -436,6 +647,7 @@ function beginQueue(queue, mode, minutes) {
     flags: {},
     revealed: {},
     drafts: {},
+    ticks: {},
     writingDone: {},
     showMissed: false,
     saved: false,
@@ -469,6 +681,7 @@ function stopTimer() {
 }
 
 function finish() {
+  rememberDraft();
   session.queueDone = true;
   session.index = session.queue.length;
   window.onbeforeunload = null;
@@ -481,6 +694,7 @@ function current() {
 }
 
 function paint() {
+  if (session) rememberDraft();
   const root = document.getElementById("app");
   root.innerHTML = studyHtml();
   const focus = root.querySelector("h1, h2, .stem");
@@ -545,6 +759,7 @@ export function handleStudyClick(event) {
     return true;
   }
   if (action === "check") {
+    rememberDraft();
     const item = current();
     if (item) session.revealed[item.id] = true;
     paint();
@@ -612,7 +827,7 @@ export function handleStudyClick(event) {
     return true;
   }
   if (action === "clear-progress") {
-    if (confirm("Clear saved scores for this paper on this device?")) {
+    if (confirm("Reset saved scores and the questions already seen for this paper on this device?")) {
       clearBank(pack.id);
       paint();
     }
@@ -629,6 +844,17 @@ export function handleStudyClick(event) {
 }
 
 export function handleStudyChange(event) {
+  if (event.target?.dataset?.tick && session) {
+    const item = session.queue[Number(event.target.dataset.q)];
+    if (!item) return;
+    const part = Number(event.target.dataset.part);
+    const point = Number(event.target.dataset.point);
+    session.ticks[item.id] = session.ticks[item.id] || {};
+    session.ticks[item.id][part] = session.ticks[item.id][part] || {};
+    session.ticks[item.id][part][point] = event.target.checked;
+    paint();
+    return;
+  }
   if (event.target?.dataset?.act === "card-topic") {
     session.cardTopic = event.target.value;
     session.cardIndex = 0;
@@ -670,9 +896,16 @@ export function handleStudySubmit(event) {
 }
 
 function rememberDraft() {
+  if (!session) return;
+  document.querySelectorAll("textarea[data-part]").forEach((node) => {
+    const item = session.queue?.[Number(node.dataset.q)];
+    if (!item) return;
+    if (typeof session.drafts[item.id] !== "object" || session.drafts[item.id] == null) session.drafts[item.id] = {};
+    session.drafts[item.id][node.dataset.part] = node.value;
+  });
   const essay = document.getElementById("essay");
   const item = current();
-  if (essay && item) session.drafts[item.id] = essay.value;
+  if (essay && item && item.type !== "written") session.drafts[item.id] = essay.value;
 }
 
 export function handleStudyKey(event) {
@@ -699,6 +932,8 @@ function normalise(raw) {
   pack.prompts = (pack.prompts || []).map((item, index) => ({ ...item, id: item.id || `p-${index + 1}` }));
   pack.guide = pack.guide || [];
   pack.notices = pack.notices || [];
+  pack.style = examStyle(pack);
+  pack.supply = supplySummary(pack);
   if (!pack.guide.length && pack.questions.length) {
     const grouped = groupBy(pack.questions.filter((item) => item.why), (item) => item.topic);
     pack.guide = [...grouped.entries()].slice(0, 12).map(([topic, items]) => ({

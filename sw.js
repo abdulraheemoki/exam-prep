@@ -1,5 +1,5 @@
-const CACHE = "quire-v2";
-const SHELL = ["./", "./index.html", "./css/quire.css", "./js/app.js", "./js/study.js", "./js/generate.js", "./js/extract.js", "./js/store.js", "./js/util.js", "./js/ai.js", "./js/export.js", "./js/config.js", "./manifest.webmanifest", "./data/catalog.json"];
+const CACHE = "quire-v3";
+const SHELL = ["./", "./index.html", "./css/quire.css", "./js/app.js", "./js/study.js", "./js/generate.js", "./js/extract.js", "./js/store.js", "./js/util.js", "./js/ai.js", "./js/export.js", "./js/config.js", "./js/generators.js", "./js/variants.js", "./js/theory.js", "./js/formats.js", "./js/marking.js", "./manifest.webmanifest", "./data/catalog.json"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

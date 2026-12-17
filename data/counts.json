@@ -1329,5 +1329,34 @@
       "degrees": 3,
       "listedLevels": 6
     }
+  },
+  "runtime": {
+    "fixedQuestions": 15804,
+    "stemVariantsPerItem": 8,
+    "wordedItems": 126432,
+    "generatorEstimates": {
+      "maths": 8000,
+      "physics": 5000,
+      "chemistry": 4000,
+      "accounting": 3000,
+      "stats": 3000,
+      "economics": 2000,
+      "english": 2500
+    },
+    "banksUsingAGenerator": {
+      "chemistry": 72,
+      "economics": 53,
+      "maths": 103,
+      "physics": 75,
+      "english": 55,
+      "accounting": 51,
+      "stats": 3
+    },
+    "paperModes": {
+      "mixed": 457,
+      "written": 217,
+      "mcq": 222,
+      "prompt": 4
+    }
   }
 }

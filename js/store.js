@@ -1,7 +1,7 @@
 const KEY = "quire.v1";
 
 function empty() {
-  return { attempts: [], missed: {} };
+  return { attempts: [], missed: {}, seen: {} };
 }
 
 export function loadStore() {
@@ -12,6 +12,7 @@ export function loadStore() {
     if (!data || typeof data !== "object") return empty();
     data.attempts = Array.isArray(data.attempts) ? data.attempts : [];
     data.missed = data.missed && typeof data.missed === "object" ? data.missed : {};
+    data.seen = data.seen && typeof data.seen === "object" ? data.seen : {};
     return data;
   } catch {
     return empty();
@@ -24,11 +25,14 @@ function save(data) {
 
 export function recordAttempt(attempt) {
   const data = loadStore();
-  data.attempts.unshift(attempt);
+  const existing = attempt.stamp ? data.attempts.findIndex((item) => item.stamp === attempt.stamp) : -1;
+  if (existing >= 0) data.attempts[existing] = { ...data.attempts[existing], ...attempt, missedItems: data.attempts[existing].missedItems };
+  else data.attempts.unshift(attempt);
   data.attempts = data.attempts.slice(0, 80);
   const bucket = data.missed[attempt.bankId] || [];
   const seen = new Set(bucket.map((item) => item.id));
-  for (const item of attempt.missedItems || []) {
+  const missedItems = existing >= 0 ? [] : attempt.missedItems || [];
+  for (const item of missedItems) {
     if (!item || seen.has(item.id)) continue;
     bucket.push(item);
     seen.add(item.id);
@@ -61,10 +65,44 @@ export function weakTopics(bankId) {
     .sort((a, b) => a.correct / a.total - b.correct / b.total);
 }
 
+export function seenFor(bankId) {
+  return loadStore().seen[bankId] || {};
+}
+
+export function markSeen(bankId, ids) {
+  if (!bankId) return;
+  const data = loadStore();
+  const bucket = { ...(data.seen[bankId] || {}) };
+  const now = Date.now();
+  for (const id of ids || []) {
+    if (id) bucket[id] = now;
+  }
+  const trimmed = Object.entries(bucket)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 1500);
+  data.seen[bankId] = Object.fromEntries(trimmed);
+  save(data);
+}
+
+export function arrangeUnseen(bankId, items) {
+  const seen = seenFor(bankId);
+  const unseen = [];
+  const known = [];
+  for (const item of items || []) {
+    const key = item.variantOf || item.id;
+    const at = seen[key] || seen[item.id] || 0;
+    if (at) known.push({ item, at });
+    else unseen.push(item);
+  }
+  known.sort((a, b) => a.at - b.at);
+  return unseen.concat(known.map((row) => row.item));
+}
+
 export function clearBank(bankId) {
   const data = loadStore();
   data.attempts = data.attempts.filter((item) => item.bankId !== bankId);
   delete data.missed[bankId];
+  if (data.seen) delete data.seen[bankId];
   save(data);
 }
 

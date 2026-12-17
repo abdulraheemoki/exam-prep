@@ -13,9 +13,31 @@
   --bad-bg: #fdecec;
   --mark: #f3e6c8;
   --focus: #1e3a5f;
+  --bar: rgba(243, 239, 228, 0.94);
+  --field: #fff;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --shadow: 0 1px 0 rgba(28, 25, 21, 0.04);
+}
+
+[data-theme="dark"] {
+  --paper: #1c1916;
+  --paper-2: #2c261f;
+  --card: #26211c;
+  --ink: #f6f1e8;
+  --muted: #d2c6b6;
+  --line: #5c5146;
+  --accent: #e7b089;
+  --accent-ink: #1c120c;
+  --ok: #c6efd6;
+  --ok-bg: #1a3d2c;
+  --bad: #ffc9c9;
+  --bad-bg: #4a2222;
+  --mark: #3a2c1c;
+  --focus: #b9d4f5;
+  --bar: rgba(28, 25, 22, 0.94);
+  --field: #1f1b17;
+  --shadow: none;
 }
 
 * { box-sizing: border-box; }
@@ -35,6 +57,11 @@ body {
   body {
     background:
       linear-gradient(90deg, transparent 0 2.1rem, #c4a574 2.1rem 2.2rem, transparent 2.2rem),
+      var(--paper);
+  }
+  [data-theme="dark"] body {
+    background:
+      linear-gradient(90deg, transparent 0 2.1rem, #8a5a32 2.1rem 2.2rem, transparent 2.2rem),
       var(--paper);
   }
 }
@@ -64,7 +91,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 5;
-  background: rgba(243, 239, 228, 0.94);
+  background: var(--bar);
   border-bottom: 1px solid var(--line);
   backdrop-filter: blur(8px);
 }
@@ -74,10 +101,27 @@ body {
 }
 .top-inner {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
   padding: 0.75rem 0;
+}
+.top-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.theme-toggle {
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 999px;
+  padding: 0.45rem 0.9rem;
+  min-height: 2.6rem;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
 }
 .brand {
   display: flex;
@@ -184,9 +228,11 @@ h2 { font-size: 1.35rem; margin: 0 0 0.5rem; }
   gap: 0.5rem;
   align-items: center;
 }
+button, select, textarea, input { color: inherit; font: inherit; }
 .btn, .mini, .tab {
   border: 1px solid var(--line);
   background: var(--card);
+  color: var(--ink);
   border-radius: 999px;
   padding: 0.45rem 0.85rem;
   min-height: 2.6rem;
@@ -207,7 +253,7 @@ h2 { font-size: 1.35rem; margin: 0 0 0.5rem; }
   padding: 1rem;
   margin: 0.75rem 0;
 }
-.notice { background: var(--mark); border-color: #e2d2a8; }
+.notice { background: var(--mark); border-color: var(--line); }
 .notice + .notice { margin-top: 0.4rem; }
 .rule { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
 
@@ -244,7 +290,8 @@ h2 { font-size: 1.35rem; margin: 0 0 0.5rem; }
   align-items: flex-start;
   text-align: left;
   width: 100%;
-  background: #fff;
+  background: var(--field);
+  color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 0.7rem 0.75rem;
@@ -284,19 +331,25 @@ h2 { font-size: 1.35rem; margin: 0 0 0.5rem; }
   border: 1.5px dashed #b9ad96;
   border-radius: 8px;
   padding: 1rem;
-  background: rgba(255, 253, 248, 0.7);
+  background: transparent;
 }
 .file-list { list-style: none; padding: 0; margin: 0.6rem 0; }
 .file-list li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0; border-bottom: 1px solid var(--line); }
-textarea, input[type="text"], input[type="search"] { font: inherit; color: inherit; }
+textarea, input[type="text"], input[type="search"], select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--line);
+}
 textarea {
   width: 100%;
-  min-height: 10rem;
-  border: 1px solid var(--line);
+  min-height: 8rem;
   border-radius: 8px;
   padding: 0.7rem;
-  background: #fff;
 }
+.part { margin: 0.8rem 0 1rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }
+.part h3 { margin: 0 0 0.35rem; font-size: 1.05rem; }
+.check input { margin-right: 0.35rem; }
 .check { margin: 0.2rem 0; padding-left: 1.1rem; }
 .crumb { font-size: 0.9rem; color: var(--muted); margin: 0 0 0.8rem; }
 .crumb button { font: inherit; color: var(--focus); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
@@ -304,6 +357,7 @@ textarea {
 
 @media (max-width: 640px) {
   .tagline { display: none; }
+  .theme-toggle { display: inline-flex; align-items: center; }
   .choice { grid-template-columns: auto 1fr; }
   .choice .arrow { display: none; }
 }

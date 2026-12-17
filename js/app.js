@@ -3,6 +3,7 @@ import { extractFiles } from "./extract.js";
 import { buildFromDocument, readableEnough } from "./generate.js";
 import { draftFromNotes } from "./ai.js";
 import { plainText } from "./generate.js";
+import { supplyFromCatalog } from "./formats.js";
 import {
   openStudy,
   studyHtml,
@@ -34,6 +35,25 @@ async function boot() {
   document.getElementById("home-btn").addEventListener("click", () => {
     stopStudy();
     resetTo("home");
+  });
+  const themeBtn = document.getElementById("theme-btn");
+  const syncThemeButton = () => {
+    const theme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    const next = theme === "dark" ? "light" : "dark";
+    themeBtn.textContent = theme === "dark" ? "Light theme" : "Dark theme";
+    themeBtn.setAttribute("aria-pressed", theme === "dark" ? "true" : "false");
+    themeBtn.setAttribute("aria-label", `Switch to ${next} theme`);
+  };
+  syncThemeButton();
+  themeBtn.addEventListener("click", () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try {
+      localStorage.setItem("quire.theme", next);
+    } catch {
+      /* the choice still applies for this visit */
+    }
+    syncThemeButton();
   });
   const app = document.getElementById("app");
   app.addEventListener("click", onClick);
@@ -177,7 +197,7 @@ function subjectView() {
       .map(
         (subject) => `<button class="choice" type="button" data-act="subject" data-id="${esc(subject.id)}">
           <span class="idx">${subject.bank ? "Bank" : "File"}</span>
-          <span><strong>${esc(subject.name)}</strong><small>${subject.count ? `${subject.count} original questions` : "Bring your own notes"}</small></span>
+          <span><strong>${esc(subject.name)}</strong><small>${subject.count ? esc(supplyFromCatalog(subject).label) : "Bring your own notes"}</small></span>
           <span class="arrow" aria-hidden="true">→</span>
         </button>`
       )
@@ -203,7 +223,7 @@ function sourceView() {
         hasBank
           ? `<button class="choice" type="button" data-act="use-bank">
               <span class="idx">B</span>
-              <span><strong>Use the built-in question bank</strong><small>${subject.count || ""} original questions. No files needed.</small></span>
+              <span><strong>Use the built-in question bank</strong><small>${subject.count ? esc(supplyFromCatalog(subject).label) : "Original questions"}. No files needed.</small></span>
               <span class="arrow" aria-hidden="true">→</span>
             </button>`
           : ""

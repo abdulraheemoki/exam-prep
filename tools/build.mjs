@@ -1117,6 +1117,26 @@ for (const country of COUNTRIES) {
 counts.subjects += sharedDegrees.reduce((sum, exam) => sum + exam.subjects.length, 0);
 counts.subjects += sharedProfessional.reduce((sum, exam) => sum + exam.subjects.length, 0);
 counts.subjects += sharedAdmissions.reduce((sum, exam) => sum + exam.subjects.length, 0);
+const { examStyle } = await import("../js/formats.js");
+const { familyFor, GENERATOR_ESTIMATE } = await import("../js/generators.js");
+const { VARIANT_COUNT } = await import("../js/variants.js");
+const paperModes = {};
+const banksUsingAGenerator = {};
+for (const pack of written) {
+  const style = examStyle(pack);
+  paperModes[style.mode] = (paperModes[style.mode] || 0) + 1;
+  const family = familyFor(pack);
+  if (family) banksUsingAGenerator[family] = (banksUsingAGenerator[family] || 0) + 1;
+}
+const fixedQuestions = written.reduce((sum, pack) => sum + pack.questions.length, 0);
+counts.runtime = {
+  fixedQuestions,
+  stemVariantsPerItem: VARIANT_COUNT,
+  wordedItems: fixedQuestions * VARIANT_COUNT,
+  generatorEstimates: GENERATOR_ESTIMATE,
+  banksUsingAGenerator,
+  paperModes,
+};
 await writeFile(new URL("data/counts.json", root), JSON.stringify(counts, null, 2));
 console.log(`banks ${counts.banks} questions ${counts.questions} gaps ${gaps.length}`);
 if (gaps.length) {
