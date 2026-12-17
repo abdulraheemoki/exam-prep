@@ -1,0 +1,9 @@
+{
+  "name": "Quire",
+  "short_name": "Quire",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f3efe4",
+  "theme_color": "#7c2d12",
+  "lang": "en"
+}
